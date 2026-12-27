@@ -1,9 +1,16 @@
 import { text } from './utils/fetch.mjs';
 import Setting from './utils/setting.mjs';
+import { registerHiddenSetting } from './share.mjs';
+import setHeadend from './headend.mjs';
 
 let playlist;
 let currentTrack = 0;
 let player;
+let sliderTimeout = null;
+let volumeSlider = null;
+let volumeSliderInput = null;
+// music was left on but the browser blocked playback until the page is interacted with
+let waitingForInteraction = false;
 
 const mediaPlaying = new Setting('mediaPlaying', {
 	name: 'Media Playing',
@@ -13,8 +20,27 @@ const mediaPlaying = new Setting('mediaPlaying', {
 });
 
 document.addEventListener('DOMContentLoaded', () => {
-	// add the event handler to the page
-	document.getElementById('ToggleMedia').addEventListener('click', toggleMedia);
+	// #ToggleMedia is a pure play/stop toggle, independent of the volume popup
+	document.getElementById('ToggleMedia').addEventListener('click', toggleMediaPlayback);
+
+	// #ToggleMediaVolume opens/closes the volume popup, independent of playback.
+	// it responds to click (so it works on touch/kiosk, which has no hover) and to hovering
+	// the whole control cluster (a convenience for a mouse, not a requirement for anyone else)
+	const volumeToggle = document.getElementById('ToggleMediaVolume');
+	volumeToggle.addEventListener('click', toggleVolumeSlider);
+
+	// get the slider elements
+	volumeSlider = document.querySelector('#ToggleMediaContainer .volume-slider');
+	volumeSliderInput = volumeSlider.querySelector('input');
+
+	// catch interactions with the volume slider (timeout handler)
+	// called on any interaction via 'input' (vs change) for immediate volume response
+	volumeSlider.addEventListener('input', setSliderTimeout);
+	volumeSlider.addEventListener('input', sliderChanged);
+	// don't hide the slider while a keyboard user is on it
+	volumeSlider.addEventListener('focusin', () => clearTimeout(sliderTimeout));
+	volumeSlider.addEventListener('focusout', setSliderTimeout);
+
 	// get the playlist
 	getMedia();
 });
@@ -43,6 +69,8 @@ const getMedia = async () => {
 	let playlistSource = '';
 
 	try {
+		// deliberate fetch (instead of safejson or others)
+		// we need to examine the headers to determine the deployment mode and path forward
 		const response = await fetch('playlist.json');
 		if (response.ok) {
 			playlist = await response.json();
@@ -55,7 +83,7 @@ const getMedia = async () => {
 			playlist = { availableFiles: [] };
 			playlistSource = `failed (${response.status} ${response.statusText})`;
 		}
-	} catch (_e) {
+	} catch {
 		// Network error or other fetch failure - fall back to directory scanning
 		playlist = await scanMusicDirectory();
 		playlistSource = 'via directory scan (after fetch failed)';
@@ -77,7 +105,7 @@ const enableMediaPlayer = () => {
 		// randomize the list
 		randomizePlaylist();
 		// enable the icon
-		const icon = document.getElementById('ToggleMedia');
+		const icon = document.getElementById('ToggleMediaContainer');
 		icon.classList.add('available');
 		// set the button type
 		setIcon();
@@ -85,32 +113,92 @@ const enableMediaPlayer = () => {
 		if (mediaPlaying.value === true) {
 			startMedia();
 		}
-		// add the volume control to the page
-		const settingsSection = document.querySelector('#settings');
-		settingsSection.append(mediaVolume.generate());
 	}
 };
 
 const setIcon = () => {
-	// get the icon
-	const icon = document.getElementById('ToggleMedia');
-	if (mediaPlaying.value === true) {
-		icon.classList.add('playing');
+	// while waiting for an interaction the music is not heard, so the button shows it as off
+	const playing = mediaPlaying.value === true && !waitingForInteraction;
+	document.getElementById('ToggleMediaContainer').classList.toggle('playing', playing);
+	document.getElementById('ToggleMedia').setAttribute('aria-pressed', playing);
+};
+
+// pure toggle: flips playback on/off and nothing else. Does not touch the volume popup.
+const toggleMediaPlayback = () => {
+	// music was left on and this click is the interaction the browser was waiting for, so start it
+	if (waitingForInteraction) {
+		stopWaitingForInteraction();
+		startMedia();
+		return;
+	}
+	mediaPlaying.value = !mediaPlaying.value;
+	stateChanged();
+};
+
+// any click or key press on the page lets the browser start the music
+const interactionStartsMedia = (e) => {
+	// the music button's own click handler takes care of that button
+	if (e.target?.closest?.('#ToggleMedia')) return;
+	stopWaitingForInteraction();
+	startMedia();
+};
+
+const waitForInteraction = () => {
+	if (waitingForInteraction) return;
+	waitingForInteraction = true;
+	setIcon();
+	setHeadend('music', 'Waiting for a click or key press to start');
+	document.addEventListener('click', interactionStartsMedia, { capture: true });
+	document.addEventListener('keydown', interactionStartsMedia, { capture: true });
+};
+
+const stopWaitingForInteraction = () => {
+	waitingForInteraction = false;
+	setIcon();
+	document.removeEventListener('click', interactionStartsMedia, { capture: true });
+	document.removeEventListener('keydown', interactionStartsMedia, { capture: true });
+};
+
+// open/close the volume popup. Independent of playback: volume can be adjusted whether or
+// not music is currently playing.
+const toggleVolumeSlider = () => {
+	if (volumeSlider.classList.contains('show')) {
+		hideVolumeSlider();
 	} else {
-		icon.classList.remove('playing');
+		showVolumeSlider();
 	}
 };
 
-const toggleMedia = (forcedState) => {
-	// handle forcing
-	if (typeof forcedState === 'boolean') {
-		mediaPlaying.value = forcedState;
-	} else {
-		// toggle the state
-		mediaPlaying.value = !mediaPlaying.value;
+// set a timeout for the volume slider (called by interactions with the slider)
+const setSliderTimeout = () => {
+	// clear existing timeout
+	if (sliderTimeout) clearTimeout(sliderTimeout);
+	// set a new timeout
+	sliderTimeout = setTimeout(hideVolumeSlider, 5000);
+};
+
+// show the volume slider and configure a timeout
+const showVolumeSlider = () => {
+	setSliderTimeout();
+
+	// show the slider
+	if (volumeSlider) {
+		volumeSlider.classList.add('show');
+		document.getElementById('ToggleMediaVolume').setAttribute('aria-expanded', 'true');
 	}
-	// handle the state change
-	stateChanged();
+};
+
+// hide the volume slider and clean up the timeout
+const hideVolumeSlider = () => {
+	// clear the timeout handler
+	if (sliderTimeout) clearTimeout(sliderTimeout);
+	sliderTimeout = null;
+
+	// hide the element
+	if (volumeSlider) {
+		volumeSlider.classList.remove('show');
+		document.getElementById('ToggleMediaVolume').setAttribute('aria-expanded', 'false');
+	}
 };
 
 const startMedia = async () => {
@@ -122,6 +210,11 @@ const startMedia = async () => {
 			await player.play();
 			setTrackName(playlist.availableFiles[currentTrack]);
 		} catch (e) {
+			// the browser won't play sound before the page is interacted with, keep the saved setting and try again then
+			if (e.name === 'NotAllowedError') {
+				waitForInteraction();
+				return;
+			}
 			// report the error
 			console.error('Couldn\'t play music');
 			console.error(e);
@@ -134,9 +227,12 @@ const startMedia = async () => {
 };
 
 const stopMedia = () => {
+	hideVolumeSlider();
 	if (!player) return;
 	player.pause();
+	mediaPlaying.value = false;
 	setTrackName('Not playing');
+	setIcon();
 };
 
 const stateChanged = () => {
@@ -170,6 +266,22 @@ const setVolume = (newVolume) => {
 	}
 };
 
+const sliderChanged = () => {
+	// get the value of the slider
+	if (volumeSlider) {
+		const newValue = volumeSliderInput.value;
+		const cleanValue = parseFloat(newValue) / 100;
+		setVolume(cleanValue);
+		mediaVolume.value = cleanValue;
+
+		// interacting with the slider while stopped starts playback at the volume just set
+		if (!mediaPlaying.value) {
+			mediaPlaying.value = true;
+			stateChanged();
+		}
+	}
+};
+
 const mediaVolume = new Setting('mediaVolume', {
 	name: 'Volume',
 	type: 'select',
@@ -181,7 +293,10 @@ const mediaVolume = new Setting('mediaVolume', {
 		[0.25, '25%'],
 	],
 	changeAction: setVolume,
+	visible: false,
 });
+
+registerHiddenSetting('mediaVolume', mediaVolume);
 
 const initializePlayer = () => {
 	// basic sanity checks
@@ -205,7 +320,9 @@ const initializePlayer = () => {
 	player.src = `music/${playlist.availableFiles[currentTrack]}`;
 	setTrackName(playlist.availableFiles[currentTrack]);
 	player.type = 'audio/mpeg';
+	// set volume and slider indicator
 	setVolume(mediaVolume.value);
+	volumeSliderInput.value = Math.round(mediaVolume.value * 100);
 };
 
 const playerCanPlay = async () => {
@@ -229,14 +346,28 @@ const playerEnded = () => {
 };
 
 const setTrackName = (fileName) => {
+	// check for metadata
+	const metaData = playlist?.metaData?.[fileName];
+
+	// generate a fallback track name from the file name
 	const baseName = fileName.split('/').pop();
-	const trackName = decodeURIComponent(
+	const fileTrackName = decodeURIComponent(
 		baseName.replace(/\.mp3/gi, '').replace(/(_-)/gi, ''),
 	);
-	document.getElementById('musicTrack').innerHTML = trackName;
+	if (!metaData) {
+		setHeadend('music', fileTrackName);
+		return;
+	}
+
+	// otherwise build a name from metadata
+	let trackName = metaData.title ?? fileTrackName;
+	if (metaData?.artist) trackName += ` - ${metaData.artist}`;
+	if (metaData?.album) trackName += ` - ${metaData.album}`;
+	// min:sec format
+	const d = metaData?.duration;
+	if (d) trackName += ` (${Math.floor(d / 60)}:${String(Math.floor(d % 60)).padStart(2, '0')})`;
+
+	setHeadend('music', trackName);
 };
 
-export {
-	// eslint-disable-next-line import/prefer-default-export
-	toggleMedia,
-};
+export default toggleMediaPlayback;

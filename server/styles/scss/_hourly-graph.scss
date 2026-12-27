@@ -1,35 +1,64 @@
 @use 'shared/_colors'as c;
 @use 'shared/_utils'as u;
+@use 'shared/_positions'as p;
 
 #hourly-graph-html {
 	background-image: url(../images/backgrounds/1-chart.png);
 
-	.header {
-		.right {
-			position: absolute;
+	// change background for wide-enhanced
+	.wide.enhanced & {
+		background-image: url(../images/backgrounds/1-chart-wide.png);
+		background-position-x: 0px;
+	}
+
+	// change background for portrait
+	.portrait.enhanced & {
+		background-image: url(../images/backgrounds/1-chart-portrait.png);
+		background-position-x: 0px;
+	}
+
+}
+
+.legend {
+	.right & {
+		position: absolute;
+
+		.header & {
 			top: 35px;
-			right: 60px;
-			width: 360px;
-			font-family: 'Star4000 Small';
-			font-size: 32px;
-			@include u.text-shadow();
-			text-align: right;
+		}
 
-			div {
-				margin-top: -18px;
-			}
+		right: 60px;
+		width: 360px;
+		font-family: 'Star4000 Small';
+		font-size: 28px;
+		@include u.text-shadow();
+		text-align: right;
 
-			.temperature {
-				color: red;
-			}
+		div {
+			margin-top: -18px;
+		}
 
-			.cloud {
-				color: lightgrey;
-			}
+		.temperature {
+			color: red;
 
-			.rain {
-				color: aqua;
+			// shift down when only 2 legend elements are shown in portrait
+			.header & {
+				.portrait.enhanced & {
+					margin-top: 12px;
+				}
 			}
+		}
+
+		.dewpoint {
+			color: green;
+		}
+
+		.cloud {
+			color: lightgrey;
+		}
+
+		.rain {
+			color: aqua;
 		}
 	}
 }
@@ -37,114 +66,206 @@
 .weather-display .main.hourly-graph {
 
 	&.main {
-		>div {
+
+		.chart-container {
+
 			position: absolute;
-		}
+			top: 0px;
+			height: p.$standard-scroll-height;
 
-		.label {
-			font-family: 'Star4000 Small';
-			font-size: 24pt;
-			color: c.$column-header-text;
-			@include u.text-shadow();
-			margin-top: -15px;
-			position: absolute;
-		}
+			&.portrait-only {
+				top: 495px;
+			}
 
-		.x-axis {
-			bottom: 0px;
-			left: 0px;
-			width: 640px;
-			height: 20px;
+			>div {
+				position: absolute;
+			}
 
-			.label {
-				text-align: center;
-				width: 50px;
-
-				&.l-1 {
-					left: 25px;
-				}
-
-				&.l-2 {
-					left: 158px;
-				}
-
-				&.l-3 {
-					left: 291px;
-				}
-
-				&.l-4 {
-					left: 424px;
-				}
-
-				&.l-5 {
-					left: 557px;
-				}
+			.portrait.enhanced & {
+				height: 470px;
 			}
 
 
+			.label {
+				font-family: 'Star4000 Small';
+				font-size: 32px;
+				color: c.$column-header-text;
+				@include u.text-shadow();
+				margin-top: -15px;
+				position: absolute;
+			}
 
-		}
-
-		.chart {
-			top: 0px;
-			left: 50px;
-
-			img {
+			.x-axis {
+				bottom: 0px;
+				left: 54px;
 				width: 532px;
+				height: 20px;
+
+				.label {
+					text-align: center;
+					transform: translateX(-50%);
+					white-space: nowrap;
+
+					&.l-1 {
+						left: 0px;
+					}
+
+					&.l-2 {
+						left: calc(532px / 4 * 1);
+					}
+
+					&.l-3 {
+						left: calc(532px / 4 * 2);
+					}
+
+					&.l-4 {
+						left: calc(532px / 4 * 3);
+					}
+
+					&.l-5 {
+						left: calc(532px / 4 * 4);
+					}
+
+					// adjust when enhanced
+					.wide.enhanced & {
+
+						&.l-1 {
+							left: 0px;
+						}
+
+						&.l-2 {
+							left: calc(746px / 6 * 1);
+						}
+
+						&.l-3 {
+							left: calc(746px / 6 * 2);
+						}
+
+						&.l-4 {
+							left: calc(746px / 6 * 3);
+						}
+
+						&.l-5 {
+							left: calc(746px / 6 * 4);
+						}
+
+						&.l-6 {
+							left: calc(746px / 6 * 5);
+						}
+
+						&.l-7 {
+							left: calc(746px / 6 * 6);
+						}
+					}
+
+					// only in wide + enhanced
+					&.l-6,
+					&.l-7 {
+						display: none;
+
+						.wide.enhanced & {
+							display: block;
+						}
+					}
+
+				}
+
+			}
+
+			.chart {
+				top: 0px;
+				left: 50px;
+
+				canvas {
+					width: 532px;
+					height: 285px;
+
+					// wide and enhanced
+					.wide.enhanced & {
+						width: 746px;
+					}
+
+					.portrait.enhanced & {
+						height: 450px;
+					}
+				}
+			}
+
+			.y-axis {
+				top: 0px;
+				left: 0px;
+				width: 50px;
 				height: 285px;
-			}
-		}
 
-		.y-axis {
-			top: 0px;
-			left: 0px;
-			width: 50px;
-			height: 285px;
-
-			.label {
-				text-align: right;
-				right: 0px;
-
-				&.l-1 {
-					top: 0px;
+				.portrait.enhanced & {
+					height: 450px;
 				}
 
-				&.l-2 {
-					top: 140px;
+				.label {
+					text-align: right;
+					right: 0px;
+
+					// end labels are pinned to the top and bottom of the chart
+					&.l-1 {
+						top: 0px;
+					}
+
+					// middle labels are centered on their value's position
+					// the chart scale has 10px of padding at the top and bottom (see calcScale in hourly-graph.mjs)
+					&.l-2,
+					&.l-3 {
+						// the font's digits sit 5px below the center of the line box
+						margin-top: -5px;
+						transform: translateY(-50%);
+					}
+
+					&.l-2 {
+						top: calc(10px + (100% - 20px) / 3);
+					}
+
+					&.l-3 {
+						top: calc(10px + (100% - 20px) * 2 / 3);
+					}
+
+					&.l-4 {
+						bottom: 0px;
+					}
 				}
+			}
 
-				&.l-3 {
-					bottom: 0px;
+			&.bottom {
+				.y-axis .label {
+
+					&.l-2 {
+						top: calc(10px + (100% - 20px) / 4);
+					}
+
+					&.l-3 {
+						top: calc(10px + (100% - 20px) / 2);
+					}
+
+					&.l-4 {
+						top: calc(10px + (100% - 20px) * 3 / 4);
+						bottom: auto;
+						margin-top: -5px;
+						transform: translateY(-50%);
+					}
+
+					&.l-5 {
+						bottom: 0px;
+					}
 				}
 			}
 		}
 
-		.column-headers {
-			background-color: c.$column-header;
-			height: 20px;
-			position: absolute;
-			width: 100%;
-		}
+		.chart-container.bottom {
 
-		.column-headers {
-			position: sticky;
-			top: 0px;
-			z-index: 5;
-
-
-			.temp {
-				left: 355px;
-			}
-
-			.like {
-				left: 435px;
-			}
-
-			.wind {
-				left: 535px;
+			.right {
+				width: p.$standard-width;
+				position: absolute;
+				top: -25px;
 			}
 		}
-
 
 	}
 }

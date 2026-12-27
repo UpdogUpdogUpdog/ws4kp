@@ -1,5 +1,3 @@
-import { parseQueryString } from '../share.mjs';
-
 const SETTINGS_KEY = 'Settings';
 
 const DEFAULTS = {
@@ -13,6 +11,11 @@ const DEFAULTS = {
 	values: [],
 	visible: true,
 	placeholder: '',
+};
+
+// shorthand mappings for frequently used values
+const specialMappings = {
+	kiosk: 'settings-kiosk-checkbox',
 };
 
 class Setting {
@@ -35,9 +38,12 @@ class Setting {
 		this.visible = options.visible;
 		this.changeAction = options.changeAction;
 		this.placeholder = options.placeholder;
+		this.elemId = `settings-${shortName}-${this.type}`;
 
 		// get value from url
-		const urlValue = parseQueryString()?.[`settings-${shortName}-${this.type}`];
+		// includes a fallback to the older prefix/suffix version
+		const queryString = parseQueryString();
+		const urlValue = queryString?.[shortName] ?? queryString?.[this.elemId];
 		let urlState;
 		if (this.type === 'checkbox' && urlValue !== undefined) {
 			urlState = urlValue === 'true';
@@ -79,7 +85,7 @@ class Setting {
 	generateSelect() {
 		// create a radio button set in the selected displays area
 		const label = document.createElement('label');
-		label.for = `settings-${this.shortName}-select`;
+		label.htmlFor = `settings-${this.shortName}-select`;
 		label.id = `settings-${this.shortName}-label`;
 
 		const span = document.createElement('span');
@@ -88,7 +94,7 @@ class Setting {
 
 		const select = document.createElement('select');
 		select.id = `settings-${this.shortName}-select`;
-		select.name = `settings-${this.shortName}-select`;
+		select.name = this.shortName;
 		select.addEventListener('change', (e) => this.selectChange(e));
 
 		this.values.forEach(([value, text]) => {
@@ -115,13 +121,13 @@ class Setting {
 	generateCheckbox() {
 		// create a checkbox in the selected displays area
 		const label = document.createElement('label');
-		label.for = `settings-${this.shortName}-checkbox`;
+		label.htmlFor = `settings-${this.shortName}-checkbox`;
 		label.id = `settings-${this.shortName}-label`;
 		const checkbox = document.createElement('input');
 		checkbox.type = 'checkbox';
 		checkbox.value = true;
 		checkbox.id = `settings-${this.shortName}-checkbox`;
-		checkbox.name = `settings-${this.shortName}-checkbox`;
+		checkbox.name = this.shortName;
 		checkbox.checked = this.myValue;
 		checkbox.addEventListener('change', (e) => this.checkboxChange(e));
 		const span = document.createElement('span');
@@ -137,21 +143,23 @@ class Setting {
 	generateString() {
 		// create a string input and accompanying set button
 		const label = document.createElement('label');
-		label.for = `settings-${this.shortName}-string`;
+		label.htmlFor = `settings-${this.shortName}-string`;
 		label.id = `settings-${this.shortName}-label`;
 		// text input box
 		const textInput = document.createElement('input');
 		textInput.type = 'text';
 		textInput.value = this.myValue;
 		textInput.id = `settings-${this.shortName}-string`;
-		textInput.name = `settings-${this.shortName}-string`;
+		textInput.name = this.shortName;
 		textInput.placeholder = this.placeholder;
+		// the label holds no text of its own, so name the box for screen readers
+		textInput.setAttribute('aria-label', this.name);
 		// set button
 		const setButton = document.createElement('input');
 		setButton.type = 'button';
 		setButton.value = 'Set';
 		setButton.id = `settings-${this.shortName}-button`;
-		setButton.name = `settings-${this.shortName}-button`;
+		setButton.name = this.shortName;
 		setButton.addEventListener('click', () => {
 			this.stringChange({ target: { value: textInput.value } });
 		});
@@ -254,7 +262,10 @@ class Setting {
 				break;
 			case 'checkbox':
 			default:
-				this.element.querySelector('input').checked = newValue;
+				// allow for a hidden checkbox (typically items in the player control bar)
+				if (this.element) {
+					this.element.querySelector('input').checked = newValue;
+				}
 		}
 		this.storeToLocalStorage(this.myValue);
 
@@ -271,7 +282,7 @@ class Setting {
 
 	generate() {
 		// don't generate a control for not visible items
-		if (!this.visible) return '';
+		if (!this.visible) return false;
 		// call the appropriate control generator
 		switch (this.type) {
 			case 'select':
@@ -285,4 +296,30 @@ class Setting {
 	}
 }
 
+const parseQueryString = () => {
+	// return memoized result
+	if (parseQueryString.params) return parseQueryString.params;
+	const urlSearchParams = new URLSearchParams(window.location.search);
+
+	// turn into an array of key-value pairs
+	const paramsArray = [...urlSearchParams];
+
+	// add additional expanded keys
+	paramsArray.forEach((paramPair) => {
+		const expandedKey = specialMappings[paramPair[0]];
+		if (expandedKey) {
+			paramsArray.push([expandedKey, paramPair[1]]);
+		}
+	});
+
+	// memoize result
+	parseQueryString.params = Object.fromEntries(paramsArray);
+
+	return parseQueryString.params;
+};
+
 export default Setting;
+
+export {
+	parseQueryString,
+};

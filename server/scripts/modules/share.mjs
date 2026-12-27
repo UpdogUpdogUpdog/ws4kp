@@ -1,14 +1,14 @@
-import { elemForEach } from './utils/elem.mjs';
+import elemForEach from './utils/elem-for-each.mjs';
+import Setting from './utils/setting.mjs';
+import announce from './utils/announce.mjs';
 
 document.addEventListener('DOMContentLoaded', () => init());
 
-// shorthand mappings for frequently used values
-const specialMappings = {
-	kiosk: 'settings-kiosk-checkbox',
-};
+// array of settings that are not checkboxes or dropdowns (i.e. volume slider)
+const hiddenSettings = [];
 
 const init = () => {
-	// add action to existing link
+	// add action to existing button
 	const shareLink = document.querySelector('#share-link');
 	shareLink.addEventListener('click', createLink);
 
@@ -16,48 +16,58 @@ const init = () => {
 	if (!navigator?.clipboard) {
 		shareLink.textContent = 'Get Permalink';
 	}
+
+	// refresh the displayed link each time the share tab is opened
+	document.querySelector('#tab-panel-share')?.addEventListener('tab-shown', showLink);
 };
 
-const createLink = async (e) => {
-	// cancel default event (click on hyperlink)
-	e.preventDefault();
-
+const buildLink = () => {
 	// list to receive checkbox statuses
 	const queryStringElements = {};
 
-	elemForEach('input[type=checkbox]', (elem) => {
-		if (elem?.id) {
-			queryStringElements[elem.id] = elem?.checked ?? false;
+	const captureField = (selector, getValue) => {
+		elemForEach(selector, (elem) => {
+			const key = elem?.name ?? elem?.id;
+			if (key) queryStringElements[key] = getValue(elem);
+		});
+	};
+	captureField('input[type=checkbox]', (elem) => elem?.checked ?? false);
+	captureField('select', (elem) => elem?.value ?? '');
+	captureField('#settings input[type=text]', (elem) => elem?.value ?? '');
+
+	// get any hidden settings
+	hiddenSettings.forEach((setting) => {
+		// determine type
+		if (setting.value instanceof Setting) {
+			queryStringElements[setting.name] = setting.value.value;
+		} else if (typeof setting.value === 'function') {
+			queryStringElements[setting.name] = setting.value();
 		}
 	});
-
-	// get all select boxes
-	elemForEach('select', (elem) => {
-		if (elem?.id) {
-			queryStringElements[elem.id] = encodeURIComponent(elem?.value ?? '');
-		}
-	});
-
-	// get all text boxes
-	elemForEach('input[type=text]', ((elem) => {
-		if (elem?.id) {
-			queryStringElements[elem.id] = elem?.value ?? 0;
-		}
-	}));
-
-	// add the location string
-	queryStringElements.latLonQuery = localStorage.getItem('latLonQuery');
-	queryStringElements.latLon = localStorage.getItem('latLon');
 
 	const queryString = (new URLSearchParams(queryStringElements)).toString();
 
-	const url = new URL(`?${queryString}`, document.location.href);
+	return new URL(`?${queryString}`, document.location.href);
+};
+
+// write the current link to the read-only box on the share tab
+const showLink = () => {
+	const url = buildLink();
+	document.querySelector('#share-link-url').value = url;
+	return url;
+};
+
+const createLink = (e) => {
+	// cancel default event
+	e.preventDefault();
+
+	const url = showLink();
 
 	// send to proper function based on availability of clipboard
 	if (navigator?.clipboard) {
 		copyToClipboard(url);
 	} else {
-		writeLinkToPage(url);
+		selectLink();
 	}
 };
 
@@ -65,54 +75,31 @@ const copyToClipboard = async (url) => {
 	try {
 		// write to clipboard
 		await navigator.clipboard.writeText(url.toString());
-		// alert user
-		const confirmSpan = document.querySelector('#share-link-copied');
-		confirmSpan.style.display = 'inline';
-
-		// hide confirm text after 5 seconds
-		setTimeout(() => {
-			confirmSpan.style.display = 'none';
-		}, 5000);
+		// tell the user, the text clears after 5 seconds
+		announce(document.querySelector('#share-link-copied'), 'Link copied to clipboard!');
 	} catch (error) {
 		console.error(error);
+		selectLink();
 	}
 };
 
-const writeLinkToPage = (url) => {
-	// get elements
-	const shareLinkInstructions = document.querySelector('#share-link-instructions');
-	const shareLinkUrl = shareLinkInstructions.querySelector('#share-link-url');
-	// populate url and display
-	shareLinkUrl.value = url;
-	shareLinkInstructions.style.display = 'inline';
-	// highlight for convenience
+// highlight the link so it can be copied by hand
+const selectLink = () => {
+	const shareLinkUrl = document.querySelector('#share-link-url');
 	shareLinkUrl.focus();
 	shareLinkUrl.select();
 };
 
-const parseQueryString = () => {
-	// return memoized result
-	if (parseQueryString.params) return parseQueryString.params;
-	const urlSearchParams = new URLSearchParams(window.location.search);
-
-	// turn into an array of key-value pairs
-	const paramsArray = [...urlSearchParams];
-
-	// add additional expanded keys
-	paramsArray.forEach((paramPair) => {
-		const expandedKey = specialMappings[paramPair[0]];
-		if (expandedKey) {
-			paramsArray.push([expandedKey, paramPair[1]]);
-		}
+const registerHiddenSetting = (name, value) => {
+	// value can be a function that returns the current value of the setting
+	// or an instance of Setting
+	hiddenSettings.push({
+		name,
+		value,
 	});
-
-	// memoize result
-	parseQueryString.params = Object.fromEntries(paramsArray);
-
-	return parseQueryString.params;
 };
 
+/* eslint-disable import-x/prefer-default-export */
 export {
-	createLink,
-	parseQueryString,
+	registerHiddenSetting,
 };

@@ -1,8 +1,8 @@
 // regional forecast and observations
-import STATUS, { calcStatusClass, statusClasses } from './status.mjs';
+import { calcStatusClass, statusClasses } from './status.mjs';
 import WeatherDisplay from './weatherdisplay.mjs';
 import {
-	registerProgress, message, getDisplay, msg,
+	registerProgress, message, getDisplay, showDisplay,
 } from './navigation.mjs';
 
 class Progress extends WeatherDisplay {
@@ -33,7 +33,7 @@ class Progress extends WeatherDisplay {
 		// if no displays provided just draw the backgrounds (above)
 		if (!displays) return;
 		const lines = displays.map((display, index) => {
-			if (display.showOnProgress === false) return false;
+			// all displays are drawn, some are tagged as only showing on the progress page in portrait
 			const fill = {
 				name: display.name,
 			};
@@ -50,6 +50,8 @@ class Progress extends WeatherDisplay {
 			links.classList.remove(...statusClasses);
 			links.classList.add(statusClass);
 			links.dataset.index = index;
+			// hide items not shown unless in portrait
+			if (!display.showOnProgress) line.classList.add('portrait-only');
 			return line;
 		}).filter((d) => d);
 
@@ -73,6 +75,7 @@ class Progress extends WeatherDisplay {
 		}
 	}
 
+	// eslint-disable-next-line class-methods-use-this
 	lineClick(e) {
 		// get index
 		const indexRaw = e.target?.parentNode?.dataset?.index;
@@ -80,13 +83,10 @@ class Progress extends WeatherDisplay {
 		const index = +indexRaw;
 
 		// stop playing
-		message('navButton');
-		// use the y value to determine an index
+		message({ type: 'navButton', message: 'stop' });
+		// show the display, the same as a click in the display list
 		const display = getDisplay(index);
-		if (display && display.status === STATUS.loaded) {
-			display.showCanvas(msg.command.firstFrame);
-			this.elem.classList.remove('show');
-		}
+		if (display) showDisplay(display);
 	}
 }
 

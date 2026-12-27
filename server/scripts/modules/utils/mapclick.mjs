@@ -11,6 +11,29 @@
 
 import { safeJson } from './fetch.mjs';
 import { debugFlag } from './debug.mjs';
+import { StationInfo } from './data-loader.mjs';
+import { OBS_AGE_LIMIT } from './is-obs-fresh.mjs';
+
+// UTC offsets (hours) for the time zone abbreviations used by MapClick
+// Date.parse only understands the continental US abbreviations
+const TIMEZONE_OFFSETS = {
+	AST: -4,
+	EDT: -4,
+	EST: -5,
+	CDT: -5,
+	CST: -6,
+	MDT: -6,
+	MST: -7,
+	PDT: -7,
+	PST: -8,
+	AKDT: -8,
+	AKST: -9,
+	HST: -10,
+	SST: -11,
+	CHST: 10,
+};
+
+const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
 
 /**
  * Parse MapClick date format to JavaScript Date
@@ -18,37 +41,29 @@ import { debugFlag } from './debug.mjs';
  * @returns {Date|null} - Parsed date or null if invalid
  */
 export const parseMapClickDate = (dateString) => {
-	try {
-		// Extract components using regex
-		const match = dateString.match(/(\d{1,2})\s+(\w{3})\s+(\d{1,2}):(\d{2})\s+(am|pm)\s+(\w{3})/i);
-		if (!match) return null;
+	// Extract components using regex
+	const match = dateString?.match(/(\d{1,2})\s+(\w{3})\s+(\d{1,2}):(\d{2})\s+(am|pm)\s+(\w{3,4})/i);
+	if (!match) return null;
 
-		const [, day, month, hour, minute, ampm, timezone] = match;
-		const currentYear = new Date().getFullYear();
-
-		// Convert to 12-hour format since we have AM/PM
-		let hour12 = parseInt(hour, 10);
-		// If it's in 24-hour format but we have AM/PM, convert it
-		if (hour12 > 12) {
-			hour12 -= 12;
-		}
-
-		// Reconstruct in a format that Date.parse understands (12-hour format with AM/PM)
-		const standardFormat = `${month} ${day}, ${currentYear} ${hour12}:${minute}:00 ${ampm.toUpperCase()} ${timezone}`;
-
-		const parsedDate = new Date(standardFormat);
-
-		// Check if the date is valid
-		if (Number.isNaN(parsedDate.getTime())) {
-			console.warn(`MapClick: Invalid date parsed from: ${dateString} -> ${standardFormat}`);
-			return null;
-		}
-
-		return parsedDate;
-	} catch (error) {
-		console.warn(`MapClick: Failed to parse date: ${dateString}`, error);
+	const [, day, monthName, hourString, minute, ampm, timezone] = match;
+	const month = MONTHS.indexOf(monthName.toLowerCase());
+	const offset = TIMEZONE_OFFSETS[timezone.toUpperCase()];
+	if (month === -1 || offset === undefined) {
+		console.warn(`MapClick: Unable to parse date: ${dateString}`);
 		return null;
 	}
+
+	// The hour may be in 12 or 24-hour format, both are accompanied by am/pm
+	const hour = (parseInt(hourString, 10) % 12) + (ampm.toLowerCase() === 'pm' ? 12 : 0);
+
+	// No year is provided, use the one that puts the date closest to now (handles observations near January 1st)
+	const now = Date.now();
+	const thisYear = new Date(now).getUTCFullYear();
+	const candidates = [thisYear - 1, thisYear, thisYear + 1]
+		.map((year) => Date.UTC(year, month, parseInt(day, 10), hour - offset, parseInt(minute, 10)));
+	candidates.sort((a, b) => Math.abs(a - now) - Math.abs(b - now));
+
+	return new Date(candidates[0]);
 };
 
 /**
@@ -184,7 +199,7 @@ const convertMapClickIcon = (weatherImage) => {
 /**
  * Convert MapClick observation data to match the standard API format
  *
- * This is NOT intended to be a full replacment process, but rather a minimal
+ * This is NOT intended to be a full replacement process, but rather a minimal
  * fallback for the data used in WS4KP.
  *
  * @param {Object} mapClickObs - MapClick observation data
@@ -193,10 +208,10 @@ const convertMapClickIcon = (weatherImage) => {
 export const convertMapClickObservationsToApiFormat = (mapClickObs) => {
 	// Convert temperature from Fahrenheit to Celsius (only if valid)
 	const tempF = parseFloat(mapClickObs.Temp);
-	const tempC = !Number.isNaN(tempF) ? (tempF - 32) * 5 / 9 : null;
+	const tempC = !Number.isNaN(tempF) ? ((tempF - 32) * 5) / 9 : null;
 
 	const dewpF = parseFloat(mapClickObs.Dewp);
-	const dewpC = !Number.isNaN(dewpF) ? (dewpF - 32) * 5 / 9 : null;
+	const dewpC = !Number.isNaN(dewpF) ? ((dewpF - 32) * 5) / 9 : null;
 
 	// Convert wind speed from mph to km/h (only if valid)
 	const windMph = parseFloat(mapClickObs.Winds);
@@ -224,7 +239,7 @@ export const convertMapClickObservationsToApiFormat = (mapClickObs) => {
 
 	// Convert wind chill from Fahrenheit to Celsius (only if valid and not "NA")
 	const windChillF = mapClickObs.WindChill !== 'NA' ? parseFloat(mapClickObs.WindChill) : NaN;
-	const windChill = !Number.isNaN(windChillF) ? (windChillF - 32) * 5 / 9 : null;
+	const windChill = !Number.isNaN(windChillF) ? ((windChillF - 32) * 5) / 9 : null;
 
 	// Convert MapClick weather image to weather.gov API icon format
 	const iconUrl = convertMapClickIcon(mapClickObs.Weatherimage);
@@ -233,7 +248,7 @@ export const convertMapClickObservationsToApiFormat = (mapClickObs) => {
 		features: [
 			{
 				properties: {
-					timestamp: parseMapClickDate(mapClickObs.Date)?.toISOString() || new Date().toISOString(),
+					timestamp: parseMapClickDate(mapClickObs.Date)?.toISOString() ?? null, // null is never considered fresher than the api data
 					temperature: { value: tempC, unitCode: 'wmoUnit:degC' },
 					dewpoint: { value: dewpC, unitCode: 'wmoUnit:degC' },
 					windDirection: { value: windDirection, unitCode: 'wmoUnit:degree_(angle)' },
@@ -250,110 +265,6 @@ export const convertMapClickObservationsToApiFormat = (mapClickObs) => {
 				},
 			},
 		],
-	};
-};
-
-/**
- * Convert MapClick forecast data to weather.gov API forecast format
- * @param {Object} mapClickData - Raw MapClick response data
- * @returns {Object|null} - Forecast data in API format or null if invalid
- */
-export const convertMapClickForecastToApiFormat = (mapClickData) => {
-	if (!mapClickData?.data || !mapClickData?.time) {
-		return null;
-	}
-
-	const { data, time } = mapClickData;
-	const {
-		temperature, weather, iconLink, text, pop,
-	} = data;
-
-	if (!temperature || !weather || !iconLink || !text || !time.startValidTime || !time.startPeriodName) {
-		return null;
-	}
-
-	// Convert each forecast period
-	const periods = temperature.map((temp, index) => {
-		if (index >= weather.length || index >= iconLink.length || index >= text.length || index >= time.startValidTime.length) {
-			return null;
-		}
-
-		// Determine if this is a daytime period based on the period name
-		const periodName = time.startPeriodName[index] || '';
-		const isDaytime = !periodName.toLowerCase().includes('night');
-
-		// Convert icon from MapClick format to API format
-		let icon = iconLink[index];
-		if (icon) {
-			let filename = null;
-
-			// Handle DualImage.php URLs: extract from 'i' parameter
-			if (icon.includes('DualImage.php')) {
-				const iMatch = icon.match(/[?&]i=([^&]+)/);
-				if (iMatch) {
-					[, filename] = iMatch;
-				}
-			} else {
-				// Handle regular image URLs: extract filename from path, removing percentage numbers
-				const pathMatch = icon.match(/\/([^/]+?)(?:\d+)?(?:\.png)?$/);
-				if (pathMatch) {
-					[, filename] = pathMatch;
-				}
-			}
-
-			if (filename) {
-				icon = convertMapClickIcon(filename);
-			}
-		}
-
-		return {
-			number: index + 1,
-			name: periodName,
-			startTime: time.startValidTime[index],
-			endTime: index + 1 < time.startValidTime.length ? time.startValidTime[index + 1] : null,
-			isDaytime,
-			temperature: parseInt(temp, 10),
-			temperatureUnit: 'F',
-			temperatureTrend: null,
-			probabilityOfPrecipitation: {
-				unitCode: 'wmoUnit:percent',
-				value: pop[index] ? parseInt(pop[index], 10) : null,
-			},
-			dewpoint: {
-				unitCode: 'wmoUnit:degC',
-				value: null, // MapClick doesn't provide dewpoint in forecast
-			},
-			relativeHumidity: {
-				unitCode: 'wmoUnit:percent',
-				value: null, // MapClick doesn't provide humidity in forecast
-			},
-			windSpeed: null, // MapClick doesn't provide wind speed in forecast
-			windDirection: null, // MapClick doesn't provide wind direction in forecast
-			icon,
-			shortForecast: weather[index],
-			detailedForecast: text[index],
-		};
-	}).filter((period) => period !== null);
-
-	// Return in API forecast format
-	return {
-		type: 'Feature',
-		geometry: {
-			type: 'Point',
-			coordinates: [mapClickData.location?.longitude, mapClickData.location?.latitude],
-		},
-		properties: {
-			units: 'us',
-			forecastGenerator: 'MapClick',
-			generatedAt: new Date().toISOString(),
-			updateTime: parseMapClickDate(mapClickData.creationDateLocal)?.toISOString() || new Date().toISOString(),
-			validTimes: `${time.startValidTime[0]}/${time.startValidTime[time.startValidTime.length - 1]}`,
-			elevation: {
-				unitCode: 'wmoUnit:m',
-				value: mapClickData.location?.elevation ? parseFloat(mapClickData.location.elevation) : null,
-			},
-			periods,
-		},
 	};
 };
 
@@ -439,29 +350,6 @@ export const getMapClickCurrentObservation = async (latitude, longitude, station
 };
 
 /**
- * Get forecast data from MapClick API in weather.gov API format
- * @param {number} latitude - Latitude coordinate
- * @param {number} longitude - Longitude coordinate
- * @param {string} stationId - Station identifier (used for URL logging)
- * @param {Object} options - Optional parameters
- * @param {Function} options.stillWaiting - Callback for loading status
- * @param {number} options.retryCount - Number of retries (default: 3)
- * @returns {Object|null} - Forecast data in API format or null if failed
- */
-export const getMapClickForecast = async (latitude, longitude, stationId, options = {}) => {
-	const { stillWaiting, retryCount = 3 } = options;
-
-	const mapClickData = await getMapClickData(latitude, longitude, stationId, { stillWaiting, retryCount });
-
-	if (!mapClickData) {
-		return null;
-	}
-
-	// Convert to API format
-	return convertMapClickForecastToApiFormat(mapClickData);
-};
-
-/**
  * Enhanced observation fetcher with MapClick fallback
  * Centralized logic for checking data quality and falling back to MapClick when needed
  * @param {Object} observationData - Original API observation data
@@ -471,7 +359,7 @@ export const getMapClickForecast = async (latitude, longitude, stationId, option
  * @param {string} options.stationId - Station identifier for looking up coordinates (e.g., 'KORD')
  * @param {Function} options.stillWaiting - Loading callback
  * @param {string} options.debugContext - Debug logging context name
- * @param {number} options.maxAgeMinutes - Max age before considering stale (default: 60)
+ * @param {number} options.maxAgeMinutes - Max age before considering stale (default: OBS_AGE_LIMIT)
  * @returns {Object} - { data, wasImproved, improvements, missingFields }
  */
 export const enhanceObservationWithMapClick = async (observationData, options = {}) => {
@@ -481,7 +369,7 @@ export const enhanceObservationWithMapClick = async (observationData, options = 
 		stationId,
 		stillWaiting,
 		debugContext = 'mapclick',
-		maxAgeMinutes = 80, // hourly observation plus 20 minute ingestion delay
+		maxAgeMinutes = OBS_AGE_LIMIT / (1000 * 60), // matches isObsFresh so anything it would reject gets a MapClick attempt first
 	} = options;
 
 	// Helper function to return original data with consistent logging
@@ -506,7 +394,8 @@ export const enhanceObservationWithMapClick = async (observationData, options = 
 			data: observationData,
 			wasImproved: false,
 			improvements: [],
-			missingFields: [...missingRequired, ...missingOptional],
+			missingRequired,
+			missingOptional,
 		};
 	};
 
@@ -514,12 +403,12 @@ export const enhanceObservationWithMapClick = async (observationData, options = 
 		return returnOriginalData('no original observation data');
 	}
 
-	// Look up station coordinates from global StationInfo
-	if (!stationId || typeof window === 'undefined' || !window.StationInfo) {
+	// Look up station coordinates from StationInfo
+	if (!stationId) {
 		return returnOriginalData('no station ID');
 	}
 
-	const stationLookup = Object.values(window.StationInfo).find((s) => s.id === stationId);
+	const stationLookup = Object.values(await StationInfo).find((s) => s.id === stationId);
 	if (!stationLookup) {
 		let reason = null;
 		if (stationId.length === 4) { // MapClick only supports 4-letter station IDs, so other failures are "expected"
@@ -650,20 +539,20 @@ export const enhanceObservationWithMapClick = async (observationData, options = 
 	}
 
 	return {
-		data: { ...mapClickProps, timestamp: observationData.timestamp },
+		// use the newer timestamp, MapClick data may be older when it was selected to fill in missing fields
+		data: { ...mapClickProps, timestamp: isFresher ? mapClickProps.timestamp : observationData.timestamp },
 		wasImproved: true,
 		improvements,
-		missingFields: [...mapClickMissingRequired, ...mapClickMissingOptional],
+		missingRequired: mapClickMissingRequired,
+		missingOptional: mapClickMissingOptional,
 	};
 };
 
 export default {
 	parseMapClickDate,
 	convertMapClickObservationsToApiFormat,
-	convertMapClickForecastToApiFormat,
 	isDataStale,
 	getMapClickData,
 	getMapClickCurrentObservation,
-	getMapClickForecast,
 	enhanceObservationWithMapClick,
 };
